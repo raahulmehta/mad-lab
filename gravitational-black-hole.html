@@ -1,0 +1,985 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VOIDNET • Singularities</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        background: #000006;
+        overflow: hidden;
+        width: 100vw;
+        height: 100vh;
+        font-family: "Courier New", monospace;
+      }
+      canvas {
+        display: block;
+        position: absolute;
+        top: 0;
+        left: 0;
+      }
+      #ui {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 10;
+      }
+      #title {
+        position: absolute;
+        top: 28px;
+        left: 50%;
+        transform: translateX(-50%);
+        color: rgba(255, 200, 130, 0.45);
+        font-size: 12px;
+        letter-spacing: 6px;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      #title-line {
+        display: block;
+        margin-top: 5px;
+        width: 100%;
+        height: 1px;
+        background: linear-gradient(
+          90deg,
+          transparent,
+          rgba(255, 160, 50, 0.25),
+          transparent
+        );
+        animation: pline 4s ease-in-out infinite;
+      }
+      @keyframes pline {
+        0%,
+        100% {
+          opacity: 0.2;
+        }
+        50% {
+          opacity: 0.8;
+        }
+      }
+      #counter {
+        position: absolute;
+        bottom: 26px;
+        left: 50%;
+        transform: translateX(-50%);
+        color: rgba(200, 160, 255, 0.35);
+        font-size: 10px;
+        letter-spacing: 3px;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      #hint {
+        position: absolute;
+        bottom: 60px;
+        left: 50%;
+        transform: translateX(-50%);
+        color: rgba(255, 190, 110, 0.4);
+        font-size: 11px;
+        letter-spacing: 2px;
+        white-space: nowrap;
+        transition: opacity 2.5s ease;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="bg"></canvas>
+    <canvas id="main"></canvas>
+    <div id="ui">
+      <div id="title">VOIDNET • Singularities<span id="title-line"></span></div>
+      <div id="counter">Network: 1 Singularity</div>
+      <div id="hint">Open more tabs to awaken the pull…</div>
+    </div>
+
+    <script>
+      /* ============================================================
+   VOIDNET • Singularities
+   Cinematic multi-tab black hole network
+   Interstellar-style visuals · MHD fluid particles
+   ============================================================ */
+
+      /* ==================== CONSTANTS ==================== */
+      const TAB_PALETTE = [
+        { r: 255, g: 120, b: 30 }, // deep orange
+        { r: 200, g: 60, b: 255 }, // violet
+        { r: 220, g: 45, b: 65 }, // crimson
+        { r: 255, g: 175, b: 30 }, // amber-gold
+        { r: 210, g: 40, b: 170 }, // magenta
+      ];
+
+      const MAX_PARTICLES = 2400;
+      const POOL_SIZE = MAX_PARTICLES;
+
+      /* ==================== STATE ==================== */
+      let W, H, cx, cy;
+      let bhR, diskIn, diskOut;
+      let time = 0;
+
+      let tabId = null;
+      let myColor = TAB_PALETTE[0];
+      let peerTabs = {};
+      let channel = null;
+
+      let particles = [];
+      let pool = [];
+      let spawnAcc = 0;
+
+      /* ==================== CANVAS ==================== */
+      const bgC = document.getElementById("bg");
+      const bgX = bgC.getContext("2d");
+      const mainC = document.getElementById("main");
+      const ctx = mainC.getContext("2d");
+
+      // Trail canvas for persistent particle glow
+      const trailC = document.createElement("canvas");
+      const trX = trailC.getContext("2d");
+
+      function resize() {
+        W = innerWidth;
+        H = innerHeight;
+        cx = W / 2;
+        cy = H / 2;
+        bhR = Math.min(W, H) * 0.09;
+        diskIn = bhR * 1.12;
+        diskOut = bhR * 3.4;
+        bgC.width = mainC.width = trailC.width = W;
+        bgC.height = mainC.height = trailC.height = H;
+        trX.fillStyle = "#000";
+        trX.fillRect(0, 0, W, H);
+        drawBackground();
+      }
+      addEventListener("resize", resize);
+
+      /* ==================== PRNG ==================== */
+      function mulberry32(s) {
+        return () => {
+          s |= 0;
+          s = (s + 0x6d2b79f5) | 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      /* ==================== BACKGROUND ==================== */
+      function drawBackground() {
+        // Deep space gradient
+        const g = bgX.createRadialGradient(
+          cx,
+          cy,
+          0,
+          cx,
+          cy,
+          Math.max(W, H) * 0.9,
+        );
+        g.addColorStop(0, "#080810");
+        g.addColorStop(0.35, "#040408");
+        g.addColorStop(1, "#000004");
+        bgX.fillStyle = g;
+        bgX.fillRect(0, 0, W, H);
+
+        // Stars
+        const rng = mulberry32(0xdeadbeef);
+        for (let i = 0; i < 300; i++) {
+          const sx = rng() * W,
+            sy = rng() * H;
+          if (Math.hypot(sx - cx, sy - cy) < diskOut * 1.4) continue;
+          const sr = rng() * 1.1 + 0.15;
+          const a = rng() * 0.45 + 0.06;
+          const t = rng();
+          const col =
+            t < 0.55
+              ? `rgba(255,252,245,${a})`
+              : t < 0.8
+                ? `rgba(200,215,255,${a * 0.65})`
+                : `rgba(255,235,210,${a * 0.8})`;
+          bgX.beginPath();
+          bgX.arc(sx, sy, sr, 0, Math.PI * 2);
+          bgX.fillStyle = col;
+          bgX.fill();
+        }
+
+        // Cosmic web — very faint concentric + radial + nodes
+        bgX.save();
+        bgX.globalAlpha = 0.035;
+        bgX.strokeStyle = "rgba(100,140,220,1)";
+        bgX.lineWidth = 0.4;
+        const maxR = Math.max(W, H) * 0.7;
+        for (let i = 1; i <= 7; i++) {
+          bgX.beginPath();
+          bgX.arc(cx, cy, (maxR / 7) * i, 0, Math.PI * 2);
+          bgX.stroke();
+        }
+        for (let i = 0; i < 18; i++) {
+          const a = (i / 18) * Math.PI * 2;
+          bgX.beginPath();
+          bgX.moveTo(
+            cx + Math.cos(a) * bhR * 1.6,
+            cy + Math.sin(a) * bhR * 1.6,
+          );
+          bgX.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR);
+          bgX.stroke();
+        }
+        bgX.globalAlpha = 0.05;
+        bgX.fillStyle = "rgba(130,170,255,1)";
+        const nr = mulberry32(0xabcdef12);
+        for (let i = 0; i < 22; i++) {
+          const a = nr() * Math.PI * 2;
+          const d = nr() * maxR * 0.8 + maxR * 0.1;
+          bgX.beginPath();
+          bgX.arc(
+            cx + Math.cos(a) * d,
+            cy + Math.sin(a) * d,
+            nr() * 2.5 + 1,
+            0,
+            Math.PI * 2,
+          );
+          bgX.fill();
+        }
+        bgX.restore();
+      }
+
+      /* ==================== CURL NOISE (fluid flow) ==================== */
+      function hashN(x, y) {
+        let n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+        return n - Math.floor(n);
+      }
+
+      function valueNoise(x, y) {
+        const ix = Math.floor(x),
+          iy = Math.floor(y);
+        const fx = x - ix,
+          fy = y - iy;
+        const sx = fx * fx * (3 - 2 * fx);
+        const sy = fy * fy * (3 - 2 * fy);
+        const a = hashN(ix, iy),
+          b = hashN(ix + 1, iy);
+        const c = hashN(ix, iy + 1),
+          d = hashN(ix + 1, iy + 1);
+        return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+      }
+
+      function fbm(x, y, t) {
+        const s = 0.006;
+        return (
+          valueNoise(x * s + t * 0.12, y * s * 1.3 + t * 0.08) * 1.0 +
+          valueNoise(x * s * 2.1 + t * 0.06, y * s * 1.7 + t * 0.1) * 0.5 +
+          valueNoise(x * s * 4.3 + t * 0.04, y * s * 3.1 + t * 0.05) * 0.25
+        );
+      }
+
+      function curlNoise(x, y, t) {
+        const e = 1.5;
+        const n1 = fbm(x, y + e, t);
+        const n2 = fbm(x, y - e, t);
+        const n3 = fbm(x + e, y, t);
+        const n4 = fbm(x - e, y, t);
+        return { x: (n1 - n2) / (2 * e), y: -(n3 - n4) / (2 * e) };
+      }
+
+      /* ==================== PARTICLE SYSTEM ==================== */
+      class Particle {
+        constructor() {
+          this.alive = false;
+          this.trail = [];
+        }
+        reset() {
+          this.alive = false;
+          this.x = 0;
+          this.y = 0;
+          this.vx = 0;
+          this.vy = 0;
+          this.life = 0;
+          this.maxLife = 0;
+          this.size = 1;
+          this.alpha = 0;
+          this.cr = 255;
+          this.cg = 160;
+          this.cb = 50;
+          this.trail.length = 0;
+          this.trailMax = 12;
+        }
+      }
+
+      // Pre-allocate pool
+      for (let i = 0; i < POOL_SIZE; i++) {
+        const p = new Particle();
+        p.reset();
+        pool.push(p);
+      }
+
+      /* Interstellar-inspired disk color: distance from center
+   Inner: white-yellow → Mid: orange-amber → Outer: deep red, purple-magenta */
+      function diskColor(normR) {
+        const t = Math.max(0, Math.min(1, normR));
+        let r, g, b;
+        if (t < 0.1) {
+          r = 255;
+          g = 250;
+          b = 220; // white-hot
+        } else if (t < 0.25) {
+          const s = (t - 0.1) / 0.15;
+          r = 255;
+          g = 250 - s * 60;
+          b = 220 - s * 140; // pale yellow → amber
+        } else if (t < 0.45) {
+          const s = (t - 0.25) / 0.2;
+          r = 255;
+          g = 190 - s * 70;
+          b = 80 - s * 50; // amber → orange
+        } else if (t < 0.65) {
+          const s = (t - 0.45) / 0.2;
+          r = 255 - s * 40;
+          g = 120 - s * 70;
+          b = 30 + s * 15; // orange → red-orange
+        } else if (t < 0.82) {
+          const s = (t - 0.65) / 0.17;
+          r = 215 - s * 50;
+          g = 50 - s * 25;
+          b = 45 + s * 60; // red → crimson-magenta
+        } else {
+          const s = (t - 0.82) / 0.18;
+          r = 165 - s * 55;
+          g = 25 - s * 15;
+          b = 105 + s * 50; // purple-magenta
+        }
+        return {
+          r: Math.round(Math.max(0, r)),
+          g: Math.round(Math.max(0, g)),
+          b: Math.round(Math.max(0, b)),
+        };
+      }
+
+      function spawnParticle(peerCount) {
+        if (pool.length === 0) return;
+        const p = pool.pop();
+
+        // Spawn near accretion disk
+        const angle = Math.random() * Math.PI * 2;
+        const rFrac = Math.random();
+        const rad = diskIn + (diskOut - diskIn) * (0.1 + 0.7 * rFrac * rFrac);
+        p.x = cx + Math.cos(angle) * rad;
+        p.y = cy + Math.sin(angle) * rad;
+
+        // Keplerian orbital velocity (slightly sub-orbital for gentle inward drift)
+        const GM = bhR * bhR * 14;
+        const orbV = Math.sqrt(GM / rad) * (0.85 + Math.random() * 0.2);
+        p.vx = -Math.sin(angle) * orbV;
+        p.vy = Math.cos(angle) * orbV;
+
+        // Slight radial perturbation
+        const kick = (Math.random() - 0.5) * orbV * 0.06;
+        p.vx += Math.cos(angle) * kick;
+        p.vy += Math.sin(angle) * kick;
+
+        // Life (longer when network active for outflow visibility)
+        p.maxLife = 200 + Math.random() * (peerCount > 0 ? 380 : 180);
+        p.life = p.maxLife;
+        p.size = 0.6 + Math.random() * 1.5;
+        p.alpha = 0;
+
+        // Trail length increases with network for dramatic streamers
+        p.trailMax = Math.floor(10 + peerCount * 6 + Math.random() * 8);
+        p.trail.length = 0;
+
+        // Color from disk temperature
+        const normR = rFrac;
+        const col = diskColor(normR);
+
+        // When peers are present, blend some particles toward peer network hue
+        const peerArr = Object.values(peerTabs);
+        if (peerArr.length > 0 && Math.random() < 0.35) {
+          const pc = peerArr[Math.floor(Math.random() * peerArr.length)].color;
+          const blend = 0.15 + Math.random() * 0.25;
+          p.cr = Math.round(col.r * (1 - blend) + pc.r * blend);
+          p.cg = Math.round(col.g * (1 - blend) + pc.g * blend);
+          p.cb = Math.round(col.b * (1 - blend) + pc.b * blend);
+        } else {
+          p.cr = col.r;
+          p.cg = col.g;
+          p.cb = col.b;
+        }
+
+        p.alive = true;
+        particles.push(p);
+      }
+
+      /* ==================== PHYSICS UPDATE ==================== */
+      function updateParticles(dt) {
+        const peerArr = Object.values(peerTabs);
+        const peerCount = peerArr.length;
+        const GM = bhR * bhR * 14;
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          if (!p.alive) {
+            particles.splice(i, 1);
+            pool.push(p);
+            continue;
+          }
+
+          p.life -= dt;
+          const lifeR = p.life / p.maxLife;
+
+          // === Central BH gravity ===
+          const dx = cx - p.x,
+            dy = cy - p.y;
+          const dist2 = dx * dx + dy * dy;
+          const dist = Math.sqrt(dist2);
+          const safe2 = Math.max(dist2, bhR * bhR * 0.4);
+          const gF = GM / safe2;
+          const nx = dx / Math.max(dist, 0.1);
+          const ny = dy / Math.max(dist, 0.1);
+          p.vx += nx * gF * 0.016 * dt;
+          p.vy += ny * gF * 0.016 * dt;
+
+          // === Viscous angular momentum loss → inward spiral ===
+          const tx = -ny,
+            ty = nx;
+          const vT = p.vx * tx + p.vy * ty;
+          const visc = 0.0004 + peerCount * 0.00005; // slightly less viscous when network active
+          p.vx -= tx * vT * visc * dt;
+          p.vy -= ty * vT * visc * dt;
+
+          // === Curl noise for organic MHD-like fluid flow ===
+          const curl = curlNoise(p.x, p.y, time);
+          const curlStr = 0.08 + peerCount * 0.06;
+          p.vx += curl.x * curlStr * dt;
+          p.vy += curl.y * curlStr * dt;
+
+          // === Multi-tab: peer tidal outflow forces ===
+          if (peerCount > 0) {
+            const peerIds = Object.keys(peerTabs);
+            for (let j = 0; j < peerIds.length; j++) {
+              // Each peer pulls from an edge direction
+              const pAngle = (j / peerIds.length) * Math.PI * 2 + Math.PI * 0.3;
+              const edgeDist = Math.max(W, H) * 0.55;
+              const px = cx + Math.cos(pAngle) * edgeDist;
+              const py = cy + Math.sin(pAngle) * edgeDist;
+
+              const pdx = px - p.x,
+                pdy = py - p.y;
+              const pd = Math.sqrt(pdx * pdx + pdy * pdy);
+
+              // Tidal: directional — particles on the side FACING the peer get pulled harder
+              const pDist = Math.hypot(p.x - cx, p.y - cy);
+              const facing = Math.max(
+                0,
+                ((p.x - cx) * Math.cos(pAngle) +
+                  (p.y - cy) * Math.sin(pAngle)) /
+                  (pDist + 1),
+              );
+
+              // Outflow pull: stronger for facing particles, creates asymmetric streams
+              const tidalGM = GM * (0.08 + peerCount * 0.03);
+              const tidalF =
+                (tidalGM * (0.15 + facing * 2.0)) /
+                Math.max(pd, edgeDist * 0.12);
+              p.vx += (pdx / pd) * tidalF * 0.016 * dt;
+              p.vy += (pdy / pd) * tidalF * 0.016 * dt;
+
+              // Additional curl perturbation near outflow path for fluid vortexes
+              if (facing > 0.3 && pDist > diskIn) {
+                const vortex = curlNoise(
+                  p.x * 1.5,
+                  p.y * 1.5,
+                  time * 1.3 + j * 10,
+                );
+                p.vx += vortex.x * 0.15 * facing * dt;
+                p.vy += vortex.y * 0.15 * facing * dt;
+              }
+            }
+          }
+
+          // === Vortex near disk ===
+          if (dist < diskOut * 1.2 && dist > bhR) {
+            const vStr = (1.0 - dist / (diskOut * 1.5)) * 0.35;
+            p.vx += tx * vStr * dt;
+            p.vy += ty * vStr * dt; // note: ty = nx (tangential)
+          }
+
+          // === Drag ===
+          const drag = 0.997 - peerCount * 0.0003;
+          p.vx *= drag;
+          p.vy *= drag;
+
+          // === Speed cap ===
+          const spd = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+          if (spd > 9) {
+            p.vx = (p.vx / spd) * 9;
+            p.vy = (p.vy / spd) * 9;
+          }
+
+          // === Trail ===
+          p.trail.push(p.x, p.y); // flat array: [x,y,x,y,...]
+          if (p.trail.length > p.trailMax * 2) {
+            p.trail.splice(0, 2);
+          }
+
+          // === Integrate ===
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+
+          // === Dynamic color shift (heats up as it spirals in) ===
+          const normR = Math.max(
+            0,
+            Math.min(1, (dist - diskIn) / (diskOut - diskIn)),
+          );
+          const col = diskColor(normR);
+          p.cr += (col.r - p.cr) * 0.015;
+          p.cg += (col.g - p.cg) * 0.015;
+          p.cb += (col.b - p.cb) * 0.015;
+
+          // === Fade in/out ===
+          if (lifeR > 0.88) p.alpha = (1 - lifeR) / 0.12;
+          else if (lifeR < 0.18) p.alpha = lifeR / 0.18;
+          else p.alpha = 0.9;
+
+          // === Kill: consumed by BH, expired, or off-screen ===
+          if (
+            dist < bhR * 0.82 ||
+            p.life <= 0 ||
+            p.x < -100 ||
+            p.x > W + 100 ||
+            p.y < -100 ||
+            p.y > H + 100
+          ) {
+            p.alive = false;
+          }
+        }
+      }
+
+      /* ==================== SPAWN RATE ==================== */
+      function getSpawnRate(peers) {
+        // 1 tab: very calm trickle. 2+ tabs: dramatic increase
+        if (peers === 0) return 0.6;
+        if (peers === 1) return 3.5;
+        if (peers === 2) return 6;
+        return Math.min(5 + peers * 2.5, 18);
+      }
+
+      /* ==================== DRAW PARTICLES ==================== */
+      function drawParticleTrails() {
+        // Fade trail canvas
+        trX.fillStyle = "rgba(0,0,0,0.03)";
+        trX.fillRect(0, 0, W, H);
+
+        // Draw particle dots on trail canvas (additive for glow)
+        trX.globalCompositeOperation = "lighter";
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          if (!p.alive || p.alpha < 0.02) continue;
+          trX.beginPath();
+          trX.arc(p.x, p.y, p.size * 0.8, 0, Math.PI * 2);
+          trX.fillStyle = `rgba(${Math.round(p.cr)},${Math.round(p.cg)},${Math.round(p.cb)},${p.alpha * 0.22})`;
+          trX.fill();
+        }
+        trX.globalCompositeOperation = "source-over";
+      }
+
+      function drawParticles() {
+        ctx.globalCompositeOperation = "lighter";
+
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          if (!p.alive || p.alpha < 0.02) continue;
+
+          const cr = Math.round(p.cr),
+            cg = Math.round(p.cg),
+            cb = Math.round(p.cb);
+
+          // Trail (from flat array)
+          if (p.trail.length > 4) {
+            ctx.beginPath();
+            ctx.moveTo(p.trail[0], p.trail[1]);
+            for (let j = 2; j < p.trail.length; j += 2) {
+              ctx.lineTo(p.trail[j], p.trail[j + 1]);
+            }
+            ctx.strokeStyle = `rgba(${cr},${cg},${cb},${p.alpha * 0.18})`;
+            ctx.lineWidth = p.size * 0.45;
+            ctx.stroke();
+          }
+
+          // Bright core
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 0.55, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${Math.min(255, cr + 40)},${Math.min(255, cg + 30)},${Math.min(255, cb + 20)},${p.alpha * 0.7})`;
+          ctx.fill();
+
+          // Soft glow
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${cr},${cg},${cb},${p.alpha * 0.06})`;
+          ctx.fill();
+        }
+
+        ctx.globalCompositeOperation = "source-over";
+      }
+
+      /* ==================== DRAW BLACK HOLE ==================== */
+      function drawBlackHole(t) {
+        const bhr = bhR,
+          dO = diskOut,
+          dI = diskIn;
+
+        /* --- Outer warm halo (lensing glow) --- */
+        const halo = ctx.createRadialGradient(cx, cy, bhr, cx, cy, dO * 1.8);
+        halo.addColorStop(0, "rgba(255,100,20,0.0)");
+        halo.addColorStop(0.25, "rgba(255,80,15,0.05)");
+        halo.addColorStop(0.55, "rgba(180,40,80,0.025)");
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.beginPath();
+        ctx.arc(cx, cy, dO * 1.8, 0, Math.PI * 2);
+        ctx.fillStyle = halo;
+        ctx.fill();
+
+        /* --- Lensed disk arcs above/below (Interstellar double-ring) --- */
+        // These simulate the disk visible BEHIND the BH due to lensing
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        // Top arc
+        ctx.beginPath();
+        ctx.ellipse(
+          cx,
+          cy - bhr * 0.08,
+          dO * 0.85,
+          bhr * 0.55,
+          0,
+          Math.PI * 1.05,
+          Math.PI * 1.95,
+        );
+        const lensGT = ctx.createLinearGradient(
+          cx - dO,
+          cy - bhr,
+          cx + dO,
+          cy - bhr,
+        );
+        lensGT.addColorStop(0, "rgba(255,160,40,0.0)");
+        lensGT.addColorStop(0.25, "rgba(255,140,30,0.7)");
+        lensGT.addColorStop(0.5, "rgba(255,200,80,0.3)");
+        lensGT.addColorStop(0.75, "rgba(200,80,40,0.5)");
+        lensGT.addColorStop(1, "rgba(150,30,60,0.0)");
+        ctx.strokeStyle = lensGT;
+        ctx.lineWidth = bhr * 0.12;
+        ctx.stroke();
+        // Bottom arc
+        ctx.beginPath();
+        ctx.ellipse(
+          cx,
+          cy + bhr * 0.08,
+          dO * 0.85,
+          bhr * 0.55,
+          0,
+          -Math.PI * 0.95,
+          Math.PI * 0.05,
+          true,
+        );
+        const lensGB = ctx.createLinearGradient(
+          cx - dO,
+          cy + bhr,
+          cx + dO,
+          cy + bhr,
+        );
+        lensGB.addColorStop(0, "rgba(200,60,30,0.0)");
+        lensGB.addColorStop(0.3, "rgba(255,120,25,0.6)");
+        lensGB.addColorStop(0.55, "rgba(255,190,70,0.35)");
+        lensGB.addColorStop(0.8, "rgba(255,140,35,0.55)");
+        lensGB.addColorStop(1, "rgba(180,40,50,0.0)");
+        ctx.strokeStyle = lensGB;
+        ctx.lineWidth = bhr * 0.1;
+        ctx.stroke();
+        ctx.restore();
+
+        /* --- Accretion disk — bottom (approaching, Doppler-brightened) --- */
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, dO, dO * 0.26, 0, 0, Math.PI);
+        ctx.clip();
+        // Doppler shift: left side brighter (approaching)
+        const diskB = ctx.createRadialGradient(
+          cx - dO * 0.15,
+          cy,
+          dI * 0.9,
+          cx,
+          cy,
+          dO,
+        );
+        diskB.addColorStop(0, "rgba(255,255,210,0.9)");
+        diskB.addColorStop(0.06, "rgba(255,230,120,0.85)");
+        diskB.addColorStop(0.15, "rgba(255,170,40,0.75)");
+        diskB.addColorStop(0.3, "rgba(240,100,20,0.6)");
+        diskB.addColorStop(0.5, "rgba(200,50,25,0.4)");
+        diskB.addColorStop(0.7, "rgba(140,25,60,0.22)");
+        diskB.addColorStop(0.88, "rgba(90,15,70,0.08)");
+        diskB.addColorStop(1, "rgba(40,5,30,0)");
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, dO, dO * 0.26, 0, 0, Math.PI * 2);
+        ctx.fillStyle = diskB;
+        ctx.fill();
+        ctx.restore();
+
+        /* --- Accretion disk — top (receding, dimmer) --- */
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, dO, dO * 0.2, 0, Math.PI, Math.PI * 2);
+        ctx.clip();
+        const diskT = ctx.createRadialGradient(
+          cx + dO * 0.1,
+          cy,
+          dI * 0.9,
+          cx,
+          cy,
+          dO * 0.88,
+        );
+        diskT.addColorStop(0, "rgba(255,210,140,0.5)");
+        diskT.addColorStop(0.12, "rgba(230,130,40,0.4)");
+        diskT.addColorStop(0.3, "rgba(180,60,30,0.28)");
+        diskT.addColorStop(0.55, "rgba(120,30,50,0.14)");
+        diskT.addColorStop(0.8, "rgba(70,15,55,0.05)");
+        diskT.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, dO, dO * 0.2, 0, 0, Math.PI * 2);
+        ctx.fillStyle = diskT;
+        ctx.fill();
+        ctx.restore();
+
+        /* --- Hot-spot sweep (orbiting bright clump) --- */
+        ctx.save();
+        const hA = t * 0.45;
+        const hR = (dI + dO) * 0.4;
+        const hx = cx + Math.cos(hA) * hR;
+        const hy = cy + Math.sin(hA) * hR * 0.22;
+        ctx.globalAlpha = 0.15 + Math.sin(t * 0.8) * 0.04;
+        const hotG = ctx.createRadialGradient(hx, hy, 0, hx, hy, bhr * 0.6);
+        hotG.addColorStop(0, "rgba(255,255,210,0.85)");
+        hotG.addColorStop(0.3, "rgba(255,190,70,0.35)");
+        hotG.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.beginPath();
+        ctx.arc(hx, hy, bhr * 0.6, 0, Math.PI * 2);
+        ctx.fillStyle = hotG;
+        ctx.fill();
+        ctx.restore();
+
+        /* --- Photon ring (bright, narrow) --- */
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, bhr * 1.13, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,235,170,0.55)";
+        ctx.lineWidth = bhr * 0.026;
+        ctx.shadowColor = "rgba(255,210,100,0.7)";
+        ctx.shadowBlur = bhr * 0.2;
+        ctx.stroke();
+        ctx.restore();
+
+        /* --- Einstein ring (slightly outside, fainter) --- */
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, bhr * 1.24, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,190,80,0.16)";
+        ctx.lineWidth = bhr * 0.04;
+        ctx.shadowColor = "rgba(255,160,40,0.35)";
+        ctx.shadowBlur = bhr * 0.12;
+        ctx.stroke();
+        ctx.restore();
+
+        /* --- Polar jets --- */
+        drawJet(t, -1);
+        drawJet(t, 1);
+
+        /* --- Event horizon (pure black) --- */
+        const bhGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, bhr);
+        bhGrad.addColorStop(0, "#000000");
+        bhGrad.addColorStop(0.86, "#000000");
+        bhGrad.addColorStop(1, "rgba(0,0,0,0.94)");
+        ctx.beginPath();
+        ctx.arc(cx, cy, bhr, 0, Math.PI * 2);
+        ctx.fillStyle = bhGrad;
+        ctx.fill();
+
+        /* --- Lensed star images near photon sphere --- */
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        const sr = mulberry32(0x11223344);
+        for (let i = 0; i < 14; i++) {
+          const a = sr() * Math.PI * 2;
+          const r = bhr * 1.12 + sr() * bhr * 0.06;
+          ctx.beginPath();
+          ctx.arc(
+            cx + Math.cos(a) * r,
+            cy + Math.sin(a) * r,
+            0.5 + sr() * 0.7,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fillStyle = `rgba(255,235,190,${0.25 + sr() * 0.4})`;
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawJet(t, dir) {
+        const jH = Math.min(W, H) * (0.24 + Math.sin(t * 0.28) * 0.03);
+        const jW = bhR * 0.18;
+        ctx.save();
+        ctx.globalAlpha = 0.22 + Math.sin(t * 0.65) * 0.05;
+        const jG = ctx.createLinearGradient(cx, cy, cx, cy + dir * jH);
+        jG.addColorStop(0, "rgba(160,90,255,0.7)");
+        jG.addColorStop(0.2, "rgba(120,60,220,0.4)");
+        jG.addColorStop(0.5, "rgba(70,35,160,0.15)");
+        jG.addColorStop(0.8, "rgba(35,15,100,0.04)");
+        jG.addColorStop(1, "rgba(15,5,50,0)");
+        ctx.beginPath();
+        ctx.moveTo(cx - jW, cy);
+        ctx.quadraticCurveTo(
+          cx - jW * 0.25,
+          cy + dir * jH * 0.5,
+          cx,
+          cy + dir * jH,
+        );
+        ctx.quadraticCurveTo(cx + jW * 0.25, cy + dir * jH * 0.5, cx + jW, cy);
+        ctx.closePath();
+        ctx.fillStyle = jG;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      /* ==================== LENSING OVERLAY ==================== */
+      function drawLensing(t) {
+        ctx.save();
+        ctx.globalAlpha = 0.06;
+        for (let i = 0; i < 7; i++) {
+          const a = (i / 7) * Math.PI * 2 + t * 0.04;
+          const r1 = bhR * 1.25,
+            r2 = diskOut * 0.75;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+          ctx.quadraticCurveTo(
+            cx + Math.cos(a + 0.22) * (r1 + r2) * 0.52,
+            cy + Math.sin(a + 0.22) * (r1 + r2) * 0.52,
+            cx + Math.cos(a + 0.42) * r2,
+            cy + Math.sin(a + 0.42) * r2,
+          );
+          ctx.strokeStyle = "rgba(255,200,120,1)";
+          ctx.lineWidth = 0.6;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      /* ==================== BROADCAST CHANNEL ==================== */
+      function setupChannel() {
+        try {
+          channel = new BroadcastChannel("voidnet-channel");
+          tabId = Date.now() + "-" + Math.random().toString(36).slice(2);
+          const colorIdx = Math.floor(Math.random() * TAB_PALETTE.length);
+          myColor = TAB_PALETTE[colorIdx];
+
+          channel.onmessage = (e) => {
+            const m = e.data;
+            if (!m || !m.id || m.id === tabId) return;
+            if (m.type === "ping" || m.type === "hello") {
+              peerTabs[m.id] = { color: m.color, ts: Date.now() };
+              channel.postMessage({ type: "pong", id: tabId, color: myColor });
+              updateCounter();
+            } else if (m.type === "pong") {
+              peerTabs[m.id] = { color: m.color, ts: Date.now() };
+              updateCounter();
+            } else if (m.type === "bye") {
+              delete peerTabs[m.id];
+              updateCounter();
+            }
+          };
+
+          channel.postMessage({ type: "hello", id: tabId, color: myColor });
+
+          setInterval(() => {
+            channel.postMessage({ type: "ping", id: tabId, color: myColor });
+            const now = Date.now();
+            let changed = false;
+            for (const id in peerTabs) {
+              if (now - peerTabs[id].ts > 4000) {
+                delete peerTabs[id];
+                changed = true;
+              }
+            }
+            if (changed) updateCounter();
+          }, 1500);
+
+          addEventListener("beforeunload", () => {
+            channel.postMessage({ type: "bye", id: tabId });
+          });
+        } catch (e) {
+          tabId = "solo";
+          myColor = TAB_PALETTE[0];
+        }
+      }
+
+      function updateCounter() {
+        const n = 1 + Object.keys(peerTabs).length;
+        document.getElementById("counter").textContent =
+          n === 1 ? "Network: 1 Singularity" : `Network: ${n} Singularities`;
+      }
+
+      /* ==================== HINT FADE ==================== */
+      setTimeout(() => {
+        const h = document.getElementById("hint");
+        if (h) h.style.opacity = "0";
+      }, 8000);
+
+      /* ==================== MAIN LOOP ==================== */
+      let lastT = 0;
+      function loop(ts) {
+        requestAnimationFrame(loop);
+        if (!lastT) {
+          lastT = ts;
+          return;
+        }
+        const dt = Math.min((ts - lastT) / 16.67, 3);
+        lastT = ts;
+        time += 0.016 * dt;
+
+        const peers = Object.keys(peerTabs).length;
+
+        // Spawn
+        spawnAcc += getSpawnRate(peers) * dt;
+        const toSpawn = Math.floor(spawnAcc);
+        spawnAcc -= toSpawn;
+        for (let s = 0; s < toSpawn && particles.length < MAX_PARTICLES; s++) {
+          spawnParticle(peers);
+        }
+
+        updateParticles(dt);
+
+        // === RENDER ===
+        // 1. Trail layer (persistent glow)
+        drawParticleTrails();
+
+        // 2. Main canvas: clear, composite trail, then draw everything
+        ctx.fillStyle = "#000006";
+        ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(trailC, 0, 0);
+
+        // 3. Lensing streaks
+        drawLensing(time);
+
+        // 4. Particles (additive)
+        drawParticles();
+
+        // 5. Black hole on top
+        drawBlackHole(time);
+      }
+
+      /* ==================== INIT ==================== */
+      resize();
+      setupChannel();
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>
